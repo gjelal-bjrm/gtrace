@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.1.11",
+    "notes": [
+      "Claude Code travaille dans GTrace : il ouvre vos procédures, exécute ses propositions sous vos yeux et prépare le Déroulé (Outils › Accès IA / MCP pour le brancher)",
+      "Claude ne remplace jamais une procédure sur le serveur, et ses exécutions sont annulées à la fin sauf si vous lui demandez de garder les modifications",
+      "Exécution d'essai : une case dans Paramètres pour tout annuler à la fin, en gardant le Déroulé et les tables suivies"
+    ]
+  },
+  {
     "version": "0.1.10",
     "notes": [
       "Beaucoup plus rapide : les grands résultats ne figent plus la fenêtre, colorer une ligne et écrire dans l'éditeur sont instantanés",
