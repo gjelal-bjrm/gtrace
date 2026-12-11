@@ -69,6 +69,9 @@ export class AgentBridge {
 
   private serve(socket: Socket): void {
     const lines = createInterface({ input: socket })
+    // readline réémet les erreurs du socket (client coupé net) : sans écouteur,
+    // c'est toute l'application qui tomberait.
+    lines.on('error', () => undefined)
     lines.on('line', (line) => {
       let req: PipeRequest
       try {

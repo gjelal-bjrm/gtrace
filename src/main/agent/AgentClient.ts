@@ -31,7 +31,11 @@ export function callGTrace(method: string, params?: unknown, timeoutMs = 16 * 60
       )
     )
     socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method, params }) + '\n'))
-    createInterface({ input: socket }).once('line', (line) => {
+    const lines = createInterface({ input: socket })
+    // readline réémet les erreurs du socket : sans écouteur, une application
+    // fermée (tube absent) ferait tomber tout le serveur MCP. Déjà traitées plus haut.
+    lines.on('error', () => undefined)
+    lines.once('line', (line) => {
       finish(() => {
         try {
           const res = JSON.parse(line) as PipeResponse
