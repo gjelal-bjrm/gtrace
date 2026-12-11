@@ -9,6 +9,15 @@ export default defineConfig({
       alias: {
         '@shared': resolve('src/shared')
       }
+    },
+    build: {
+      rollupOptions: {
+        // mcp.js : serveur MCP en Node pur, lancé par « GTrace.exe --mcp ».
+        input: {
+          index: resolve('src/main/index.ts'),
+          mcp: resolve('src/main/mcp/entry.ts')
+        }
+      }
     }
   },
   preload: {

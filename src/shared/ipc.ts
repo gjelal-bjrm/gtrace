@@ -1,3 +1,4 @@
+import type { AgentCommand, AgentReply } from './agent'
 import type {
   AiConfig,
   AiConfigPatch,
@@ -72,6 +73,7 @@ export interface IpcContract {
   'mcp:grant': (input: McpGrantInput) => Promise<McpConnection>
   'mcp:revoke': (connectionId: string) => Promise<void>
   'mcp:audit': () => Promise<McpAuditEntry[]>
+  'mcp:command': () => Promise<string>
   'file:open': () => Promise<Array<{ path: string; name: string; content: string }>>
   'file:save': (
     filePath: string | null,
@@ -129,6 +131,8 @@ export interface GTraceApi {
   mcpGrant: (input: McpGrantInput) => Promise<McpConnection>
   mcpRevoke: (connectionId: string) => Promise<void>
   mcpAudit: () => Promise<McpAuditEntry[]>
+  /** Commande à coller dans un terminal pour brancher Claude Code sur GTrace */
+  mcpCommand: () => Promise<string>
   openFiles: () => Promise<Array<{ path: string; name: string; content: string }>>
   saveFile: (
     filePath: string | null,
@@ -156,4 +160,7 @@ export interface GTraceApi {
   onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void
   /** « --connection <id|nom> » : ouvrir cette connexion enregistrée (lancé par GRay). */
   onOpenConnection: (cb: (idOrName: string) => void) => () => void
+  /** Commandes d'un assistant IA (serveur MCP → AgentBridge → fenêtre). */
+  onAgentCommand: (cb: (command: AgentCommand) => void) => () => void
+  agentReply: (reply: AgentReply) => void
 }

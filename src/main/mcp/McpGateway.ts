@@ -1,9 +1,9 @@
 import sql from 'mssql'
-import type { ResultSetData } from '@shared/types'
+import type { ConnectionConfig, ResultSetData } from '@shared/types'
 import type { SidecarService } from '../services/SidecarService'
 import type { McpConnectionStore } from '../services/McpConnectionStore'
 import type { McpAudit } from './audit'
-import { buildSqlConfig } from '../services/SqlService'
+import { buildSqlConfig, loadProcedureByName } from '../services/SqlService'
 import { runHeadless, type HeadlessRunOptions } from '../headless/runner'
 
 const DEFAULT_MAX_ROWS = 200
@@ -195,6 +195,98 @@ export class McpGateway {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       this.audit.log({ tool: 'get_schema_info', connectionId, sql: objectName, rows: -1, ok: false, message })
+      throw e
+    }
+  }
+
+  /**
+   * Configuration d'une connexion autorisée, sur la base demandée : l'accès
+   * accordé est celui de l'identifiant SQL, que l'on reste dans sa base par
+   * défaut ou non.
+   */
+  async configFor(connectionId: string, database?: string | null): Promise<ConnectionConfig> {
+    const { config } = await this.connections.resolve(connectionId)
+    if (database && !/^[\w$#@ .-]{1,128}$/.test(database)) throw new Error(`Nom de base invalide : ${database}`)
+    return database ? { ...config, database } : config
+  }
+
+  /** Procédures stockées d'une base (nom qualifié, date de modification). */
+  async listProcedures(
+    connectionId: string,
+    database?: string | null,
+    search?: string
+  ): Promise<{ database: string; procedures: { name: string; modified: string }[]; truncated: boolean }> {
+    const label = `list_procedures ${search ?? ''}`.trim()
+    try {
+      this.checkRateLimit()
+      const config = await this.configFor(connectionId, database)
+      const pool = await new sql.ConnectionPool({
+        ...buildSqlConfig(config),
+        pool: { max: 1, min: 0 },
+        requestTimeout: QUERY_TIMEOUT_MS
+      }).connect()
+      try {
+        const res = await pool
+          .request()
+          .input('q', sql.NVarChar(400), search ? `%${search}%` : '%')
+          .query<{ name: string; modified: Date }>(
+            `SELECT TOP 501 SCHEMA_NAME(p.schema_id) + '.' + p.name AS name, p.modify_date AS modified
+             FROM sys.procedures p
+             WHERE p.is_ms_shipped = 0 AND (SCHEMA_NAME(p.schema_id) + '.' + p.name) LIKE @q
+             ORDER BY name`
+          )
+        const rows = res.recordset
+        this.audit.log({ tool: 'list_procedures', connectionId, sql: label, rows: rows.length, ok: true })
+        return {
+          database: config.database,
+          procedures: rows.slice(0, 500).map((r) => ({ name: r.name, modified: r.modified.toISOString() })),
+          truncated: rows.length > 500
+        }
+      } finally {
+        await pool.close().catch(() => undefined)
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      this.audit.log({ tool: 'list_procedures', connectionId, sql: label, rows: -1, ok: false, message })
+      throw e
+    }
+  }
+
+  /**
+   * Code source et paramètres d'une procédure stockée. Les paramètres viennent
+   * de l'analyse ScriptDom du code : sys.parameters ne connaît pas les valeurs
+   * par défaut des procédures T-SQL.
+   */
+  async getProcedure(
+    connectionId: string,
+    name: string,
+    database?: string | null
+  ): Promise<{
+    name: string
+    database: string
+    definition: string
+    parameters: { name: string; type: string; isOutput: boolean; default: string | null }[]
+  }> {
+    try {
+      this.checkRateLimit()
+      const config = await this.configFor(connectionId, database)
+      const proc = await loadProcedureByName(config, name)
+      const analysis = await this.sidecar.instrument(proc.definition, 160)
+      this.audit.log({ tool: 'get_procedure', connectionId, sql: name, rows: 1, ok: true })
+      return {
+        name: `${proc.schema}.${proc.name}`,
+        database: config.database,
+        definition: proc.definition,
+        parameters: analysis.parameters.map((p) => ({
+          name: p.name,
+          type: p.type,
+          isOutput: p.isOutput,
+          default: p.hasDefault ? p.defaultText : null
+        }))
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      this.audit.log({ tool: 'get_procedure', connectionId, sql: name, rows: -1, ok: false, message })
       throw e
     }
   }

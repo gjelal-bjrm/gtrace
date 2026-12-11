@@ -2,6 +2,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import {
   ArrowLeftRight,
   Bookmark,
+  Bot,
   ChevronLeft,
   ChevronRight,
   ChevronsDown,
@@ -83,14 +84,18 @@ function Timeline({
   const marked = useWatchStore((s) => s.marked)
   const colorOf = useWatchStore((s) => s.colorOf)
 
-  const [filter, setFilter] = useState<StepFilter>('all')
+  const filter = useReplayStore((s) => s.filter) as StepFilter
+  const setFilter = useReplayStore((s) => s.setFilter)
+  const note = useReplayStore((s) => s.note)
+  const setNote = useReplayStore((s) => s.setNote)
   const [colorMode, setColorMode] = useState<ColorMode>(loadColorMode)
   const [naming, setNaming] = useState<{ step: number; value: string; error: string | null } | null>(
     null
   )
   const [menu, setMenu] = useState<{ x: number; y: number; step: number } | null>(null)
   /** Variable suivie : seules les étapes qui la modifient restent affichées */
-  const [followVar, setFollowVar] = useState<string | null>(null)
+  const followVar = useReplayStore((s) => s.followVar)
+  const setFollowVar = useReplayStore((s) => s.setFollowVar)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(loadSpeed)
 
@@ -510,6 +515,16 @@ function Timeline({
         </button>
         {windowButtons}
       </header>
+
+      {note && (
+        <div className="dr-note" role="note">
+          <Bot size={14} aria-hidden="true" />
+          <span className="dr-note-text">{note}</span>
+          <button type="button" onClick={() => setNote(null)} aria-label="Masquer cette note" data-tip="Masquer cette note">
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       <div className="dr-transport">
         {transportButtons}

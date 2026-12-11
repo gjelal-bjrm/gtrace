@@ -1,6 +1,6 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import type {
   AiConfigPatch,
   ConnectionConfig,
@@ -171,6 +171,13 @@ export function registerIpcHandlers(
   })
   ipcMain.handle('mcp:revoke', (_event, connectionId: string) => mcpConnections.revoke(connectionId))
   ipcMain.handle('mcp:audit', () => mcpAudit.read())
+  // Branche Claude Code sur ce GTrace : l'application installée sert elle-même
+  // de serveur MCP (« --mcp ») ; en développement, le serveur tourne depuis les sources.
+  ipcMain.handle('mcp:command', () =>
+    app.isPackaged
+      ? `claude mcp add gtrace --scope user -- "${process.execPath}" --mcp`
+      : `claude mcp add gtrace --scope user -- node "${join(app.getAppPath(), 'node_modules', 'tsx', 'dist', 'cli.mjs')}" "${join(app.getAppPath(), 'bin', 'gtrace-mcp.ts')}"`
+  )
 
   // ─── IA embarquée (Phase 6.4) ──────────────────────────────────────────────
   ipcMain.handle('ai:getConfig', () => aiDiagnosis.getConfig())

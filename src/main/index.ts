@@ -14,11 +14,14 @@ import { closeAllPools } from './services/SqlService'
 import { initAutoUpdate, registerUpdateHandlers } from './services/UpdateService'
 import { registerIpcHandlers } from './ipc/handlers'
 import { connectionFromArgv } from './cli'
+import { AgentBridge } from './agent/AgentBridge'
+import { spawn } from 'node:child_process'
 
 let sidecar: SidecarService | null = null
 let sessions: DebugSessionManager | null = null
 let profiler: XEventsProfiler | null = null
 let mainWindow: BrowserWindow | null = null
+let agentBridge: AgentBridge | null = null
 
 function sidecarExePath(): string {
   return app.isPackaged
@@ -72,11 +75,17 @@ function createWindow(connectionId?: string | null): void {
   }
 }
 
-// Verrou d'instance unique : un seul processus GTrace, sinon deux instances
-// écrivent le même workspace.json et se marchent dessus. Une seconde commande
-// (« GTrace.exe --connection <id> » lancé par GRay) est redirigée vers la
-// fenêtre existante au lieu d'ouvrir une seconde application.
-if (!app.requestSingleInstanceLock()) {
+// « GTrace.exe --mcp » : serveur MCP pour un assistant IA (Claude Code…),
+// sans fenêtre, qui parle sur stdin/stdout. Lancé par l'assistant, il coexiste
+// avec l'application ouverte (pas de verrou d'instance) et la pilote par le
+// canal local d'AgentBridge.
+if (process.argv.includes('--mcp')) {
+  startMcpMode()
+} else if (!app.requestSingleInstanceLock()) {
+  // Verrou d'instance unique : un seul processus GTrace, sinon deux instances
+  // écrivent le même workspace.json et se marchent dessus. Une seconde commande
+  // (« GTrace.exe --connection <id> » lancé par GRay) est redirigée vers la
+  // fenêtre existante au lieu d'ouvrir une seconde application.
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
@@ -91,25 +100,57 @@ if (!app.requestSingleInstanceLock()) {
   bootstrap()
 }
 
+/**
+ * Serveur MCP : relance l'exécutable en Node pur sur out/main/mcp.js, avec la
+ * même entrée et la même sortie. (En mode application, Electron ne lit pas
+ * stdin sous Windows.) Ce processus attend simplement que l'autre se termine.
+ */
+function startMcpMode(): void {
+  const child = spawn(
+    process.execPath,
+    [
+      join(__dirname, 'mcp.js'),
+      '--sessions-dir',
+      join(app.getPath('userData'), 'sessions'),
+      '--sidecar',
+      sidecarExePath(),
+      '--version',
+      app.getVersion()
+    ],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', windowsHide: true }
+  )
+  child.on('exit', (code) => app.exit(code ?? 0))
+  child.on('error', (e) => {
+    console.error(`[gtrace-mcp] démarrage impossible : ${e.message}`)
+    app.exit(1)
+  })
+}
+
 function bootstrap(): void {
   void app.whenReady().then(() => {
     sidecar = new SidecarService(sidecarExePath())
     sessions = new DebugSessionManager(sidecar)
     profiler = new XEventsProfiler(sidecar)
     const userData = app.getPath('userData')
+    const connections = new ConnectionStore()
+    const history = new HistoryStore(join(userData, 'sessions'))
+    const mcpConnections = new McpConnectionStore(userData, sidecar)
+    const mcpAudit = new McpAudit(userData)
     registerIpcHandlers(
       sidecar,
       new DebugService(sidecar),
       sessions,
       profiler,
-      new ConnectionStore(),
-      new HistoryStore(join(userData, 'sessions')),
-      new McpConnectionStore(userData, sidecar),
-      new McpAudit(userData),
+      connections,
+      history,
+      mcpConnections,
+      mcpAudit,
       new AiDiagnosisService(userData, sidecar),
       new WorkspaceStore(userData)
     )
     registerUpdateHandlers()
+    agentBridge = new AgentBridge(() => mainWindow, history, mcpConnections, connections, mcpAudit)
+    agentBridge.start()
     createWindow(connectionFromArgv(process.argv, app.isPackaged))
     // Vérifie au lancement puis toutes les 6 h (inactif en dev).
     initAutoUpdate()
@@ -125,6 +166,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  agentBridge?.stop()
   sidecar?.dispose()
   void sessions?.disposeAll()
   profiler?.disposeAll()

@@ -15,6 +15,8 @@ export interface HeadlessRunOptions {
   snapshots?: string[]
   readOnly?: boolean
   readOnlyWhitelist?: string[]
+  /** Exécution d'essai : écritures annulées à la fin (ROLLBACK) */
+  rollback?: boolean
 }
 
 export interface HeadlessRunResult {
@@ -57,7 +59,8 @@ export async function runHeadless(
     paramValues: options.paramValues,
     snapshots: options.snapshots,
     readOnly: options.readOnly,
-    readOnlyWhitelist: options.readOnlyWhitelist
+    readOnlyWhitelist: options.readOnlyWhitelist,
+    rollback: options.rollback
   })
 
   const store = new HistoryStore(sessionsDir)

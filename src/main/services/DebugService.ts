@@ -1,4 +1,4 @@
-import type sql from 'mssql'
+import sql from 'mssql'
 import { randomUUID } from 'node:crypto'
 import type {
   ConnectionConfig,
@@ -11,7 +11,7 @@ import type {
   TraceStep
 } from '@shared/types'
 import type { SidecarService } from './SidecarService'
-import { coerceParam, defaultLiteralToRaw, getPool } from './SqlService'
+import { buildSqlConfig, coerceParam, defaultLiteralToRaw, getPool } from './SqlService'
 
 /** DebugRequest dont la référence de connexion a déjà été résolue (côté main). */
 export type DebugRunInput = Omit<DebugRequest, 'connection'> & { connection: ConnectionConfig }
@@ -141,20 +141,65 @@ export class DebugService {
       script += `\nSELECT '${OUTPUT_TAG}' AS _t${cols};`
     }
 
-    const pool = await getPool(request.connection)
-    const sqlRequest = pool.request()
-    for (const p of instrument.parameters) {
-      const raw =
-        request.paramValues && p.name in request.paramValues
-          ? request.paramValues[p.name]
-          : defaultLiteralToRaw(p.defaultText)
-      const { type, value } = coerceParam(p.type, raw)
-      // mssql attend le nom sans « @ » ; les paramètres OUTPUT sont liés en entrée,
-      // leur valeur finale est capturée par le SELECT __GTRACE_OUT__ final.
-      sqlRequest.input(p.name.slice(1), type, value)
+    // Exécution d'essai : une connexion à elle seule, dont la transaction
+    // reste ouverte d'un lot à l'autre jusqu'à son annulation. (La transaction
+    // de mssql ne convient pas : elle prend le ROLLBACK d'un bloc CATCH de la
+    // procédure pour un abandon et rend la connexion en pleine exécution.)
+    const trial = request.rollback
+      ? await new sql.ConnectionPool({ ...buildSqlConfig(request.connection), pool: { max: 1, min: 0 } }).connect()
+      : null
+    let collected: Collected
+    let rollback: 'complete' | 'partial' | undefined
+    try {
+      if (trial) await trial.request().batch('BEGIN TRANSACTION')
+      const sqlRequest = (trial ?? (await getPool(request.connection))).request()
+      for (const p of instrument.parameters) {
+        const raw =
+          request.paramValues && p.name in request.paramValues
+            ? request.paramValues[p.name]
+            : defaultLiteralToRaw(p.defaultText)
+        const { type, value } = coerceParam(p.type, raw)
+        // mssql attend le nom sans « @ » ; les paramètres OUTPUT sont liés en entrée,
+        // leur valeur finale est capturée par le SELECT __GTRACE_OUT__ final.
+        sqlRequest.input(p.name.slice(1), type, value)
+      }
+      collected = await executeStreaming(sqlRequest, script)
+    } finally {
+      if (trial) rollback = await endTrial(trial)
     }
-    const collected = await executeStreaming(sqlRequest, script)
-    return { sessionId, instrument, ...assemble(instrument, collected) }
+    if (trial) {
+      // Le script tourne dans sp_executesql : s'il ferme lui-même la transaction
+      // de l'essai, SQL Server ajoute l'erreur 266 en sortie. Ce n'est pas une
+      // erreur du script, c'est l'annulation partielle déjà signalée.
+      const kept = collected.errors.map((e, i) => ({ e, at: collected.errorAt[i] })).filter(({ e }) => e.number !== 266)
+      if (kept.length !== collected.errors.length) {
+        rollback = 'partial'
+        collected = { ...collected, errors: kept.map((k) => k.e), errorAt: kept.map((k) => k.at) }
+      }
+    }
+    return { sessionId, instrument, ...assemble(instrument, collected), ...(rollback ? { rollback } : {}) }
+  }
+}
+
+/**
+ * Annule l'exécution d'essai puis ferme sa connexion. Si le script a lui-même
+ * fermé la transaction (COMMIT ou ROLLBACK de premier niveau), ce qu'il a écrit
+ * ensuite tournait hors transaction : on le signale au lieu de prétendre
+ * l'avoir annulé.
+ */
+async function endTrial(trial: sql.ConnectionPool): Promise<'complete' | 'partial'> {
+  try {
+    // batch et non query : query passe par sp_executesql, et un ROLLBACK
+    // dedans lève l'erreur 266 (compteur de transactions différent en sortie).
+    const res = await trial
+      .request()
+      .batch<{ tc: number }>('SELECT @@TRANCOUNT AS tc; IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;')
+    return (res.recordset[0]?.tc ?? 0) > 0 ? 'complete' : 'partial'
+  } catch {
+    return 'partial'
+  } finally {
+    // Fermer la connexion annule aussi toute transaction restée ouverte.
+    await trial.close().catch(() => undefined)
   }
 }
 

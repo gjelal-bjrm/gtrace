@@ -11,6 +11,8 @@ interface Props {
   onSnapshotTargetsChange: (value: string) => void
   readOnly: boolean
   onReadOnlyChange: (value: boolean) => void
+  trialRun: boolean
+  onTrialRunChange: (value: boolean) => void
   roWhitelist: string
   onRoWhitelistChange: (value: string) => void
   onExport: (format: 'md' | 'json') => void
@@ -25,6 +27,8 @@ export default function RunPanel({
   onSnapshotTargetsChange,
   readOnly,
   onReadOnlyChange,
+  trialRun,
+  onTrialRunChange,
   roWhitelist,
   onRoWhitelistChange,
   onExport,
@@ -139,6 +143,16 @@ export default function RunPanel({
           <p className="hint">Tables/procédures autorisées en écriture malgré tout.</p>
         </>
       )}
+
+      <label className="toggle readonly-toggle">
+        <input type="checkbox" checked={trialRun} onChange={(e) => onTrialRunChange(e.target.checked)} />
+        Exécution d&apos;essai : tout annuler à la fin
+      </label>
+      <p className="hint">
+        L&apos;exécution tourne dans une transaction annulée à la fin (ROLLBACK) : le Déroulé, les
+        variables et les tables suivies montrent ce qui s&apos;est passé, puis la base revient à son
+        état d&apos;avant. Sans points d&apos;arrêt uniquement.
+      </p>
 
       <h3>Snapshots de tables</h3>
       <input

@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { HistoryEntry, HistoryEntrySummary, HistorySaveInput } from '@shared/types'
+import type { HistoryEntry, HistoryEntrySummary, HistorySaveInput, RunView } from '@shared/types'
 
 const MAX_ENTRIES = 50
 /**
@@ -112,6 +112,16 @@ export class HistoryStore {
       clean[index] = name.trim().slice(0, 80)
     }
     entry.bookmarks = clean
+    writeFileSync(`${file}.tmp`, JSON.stringify(entry), 'utf8')
+    renameSync(`${file}.tmp`, file)
+  }
+
+  /** Déroulé préparé (filtre, variable suivie, comparaison, étape, note). */
+  setView(id: string, view: RunView): void {
+    const file = join(this.dir, `${sanitize(id)}.json`)
+    if (!existsSync(file)) throw new Error(`Session inconnue : ${id}`)
+    const entry = JSON.parse(readFileSync(file, 'utf8')) as HistoryEntry
+    entry.view = view
     writeFileSync(`${file}.tmp`, JSON.stringify(entry), 'utf8')
     renameSync(`${file}.tmp`, file)
   }

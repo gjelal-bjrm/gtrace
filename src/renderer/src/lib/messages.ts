@@ -59,6 +59,16 @@ export function buildMessages(
       })
     }
   }
+  if (run?.rollback === 'complete') {
+    out.push({ kind: 'info', text: "Exécution d'essai : toutes les modifications ont été annulées (ROLLBACK)." })
+  } else if (run?.rollback === 'partial') {
+    out.push({
+      kind: 'error',
+      text:
+        "Exécution d'essai : la transaction a été fermée en cours d'exécution (par le script lui-même ou par une erreur). " +
+        "Ce qui a été écrit avant a été annulé, mais les écritures faites après ce moment n'ont pas pu l'être."
+    })
+  }
   // Échec avant toute exécution (syntaxe, connexion…) : pas de run, seulement l'erreur.
   if (execError) out.push({ kind: 'error', text: execError })
   if (cancelled) out.push({ kind: 'error', text: "Requête annulée par l'utilisateur." })

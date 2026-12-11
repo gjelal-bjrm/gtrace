@@ -104,6 +104,8 @@ import { useUpdateStore } from './stores/updateStore'
 import { setCompletionSchema } from './components/editor/completion'
 import { useReplayStore } from './stores/replayStore'
 import { useCursorStore } from './stores/cursorStore'
+import { handleAgentCommand, type AgentContext } from './lib/agentHandler'
+import type { AgentRunOutcome } from '@shared/agent'
 
 const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v))
 /** Barres d'outils affichées (Affichage › Barres d'outils), mémorisées. */
@@ -162,6 +164,7 @@ export default function App(): JSX.Element {
   const snapshotTargets = activeTab.snapshotTargets
   const readOnly = activeTab.readOnly
   const roWhitelist = activeTab.roWhitelist
+  const trialRun = activeTab.trialRun
   const breakpoints = useMemo(() => new Set(activeTab.breakpoints), [activeTab.breakpoints])
 
   const setCompatLevel = useCallback(
@@ -174,6 +177,10 @@ export default function App(): JSX.Element {
   )
   const setReadOnly = useCallback(
     (v: boolean) => useEditorStore.getState().patchActive({ readOnly: v }),
+    []
+  )
+  const setTrialRun = useCallback(
+    (v: boolean) => useEditorStore.getState().patchActive({ trialRun: v }),
     []
   )
   const setRoWhitelist = useCallback(
@@ -430,9 +437,10 @@ export default function App(): JSX.Element {
     return useEditorStore.getState().active().content
   }, [])
 
-  const saveHistory = useCallback((run: DebugRunResult) => {
-    if (run.steps.length === 0) return
-    void window.gtrace
+  /** Enregistre l'exécution dans l'historique ; renvoie son id (null : rien à enregistrer). */
+  const saveHistory = useCallback((run: DebugRunResult): Promise<string | null> => {
+    if (run.steps.length === 0) return Promise.resolve(null)
+    return window.gtrace
       .historySave({
         title: run.instrument.procedureName ?? instrRef.current?.procedureName ?? 'script',
         server: connMetaRef.current.server,
@@ -446,8 +454,9 @@ export default function App(): JSX.Element {
         const replay = useReplayStore.getState()
         if (replay.run === run) replay.attachHistory(summary.id)
         setHistoryVersion((v) => v + 1)
+        return summary.id
       })
-      .catch(() => undefined)
+      .catch(() => null)
   }, [])
 
   const parsedSnapshotTargets = useMemo(
@@ -590,6 +599,7 @@ export default function App(): JSX.Element {
               snapshotTargets: t.snapshotTargets ?? '',
               readOnly: t.readOnly ?? false,
               roWhitelist: t.roWhitelist ?? '',
+              trialRun: t.trialRun ?? false,
               pinned: t.pinned ?? false
             }
           })
@@ -652,6 +662,7 @@ export default function App(): JSX.Element {
         snapshotTargets: t.snapshotTargets,
         readOnly: t.readOnly,
         roWhitelist: t.roWhitelist,
+        trialRun: t.trialRun,
         pinned: t.pinned
       })),
       activeTabId: st.activeId
@@ -1193,6 +1204,22 @@ export default function App(): JSX.Element {
   /** Onglet à exécuter dès qu'il est actif et connecté (script généré + exécuté). */
   const [pendingRun, setPendingRun] = useState<string | null>(null)
 
+  /** Exécution demandée par un assistant IA (MCP), qui en attend le résultat. */
+  const agentRunRef = useRef<{ tabId: string; resolve: (outcome: AgentRunOutcome) => void } | null>(null)
+  const settleAgentRun = useCallback((outcome: Omit<AgentRunOutcome, 'tabId'>) => {
+    const pending = agentRunRef.current
+    if (!pending) return
+    agentRunRef.current = null
+    pending.resolve({ tabId: pending.tabId, ...outcome })
+  }, [])
+  const agentFailure = (message: string): Omit<AgentRunOutcome, 'tabId'> => ({
+    historyId: null,
+    stepCount: 0,
+    resultsets: 0,
+    errors: [message],
+    rollback: null
+  })
+
   const execute = useCallback(async () => {
     if (!activeRef) {
       // Comme SSMS : exécuter un onglet non connecté ouvre le dialogue de
@@ -1201,9 +1228,15 @@ export default function App(): JSX.Element {
       setShowConnect(true)
       return
     }
-    if (!confirmProduction()) return
+    if (!confirmProduction()) {
+      settleAgentRun(agentFailure("Exécution refusée par l'utilisateur (connexion de production)."))
+      return
+    }
     // SQL à exécuter : sélection (rembourrée) sinon tout le contenu (comportement SSMS).
-    const prepared = isolateProcedureBatch(getExecutionSql())
+    // Un assistant IA exécute toujours l'onglet entier, quelle que soit la sélection.
+    const prepared = isolateProcedureBatch(
+      agentRunRef.current ? useEditorStore.getState().active().content : getExecutionSql()
+    )
     const execSql = prepared.sql
     execSqlRef.current = execSql
     if (prepared.isolated) {
@@ -1230,7 +1263,8 @@ export default function App(): JSX.Element {
           paramValues,
           snapshots: parsedSnapshotTargets,
           readOnly,
-          readOnlyWhitelist: parsedRoWhitelist
+          readOnlyWhitelist: parsedRoWhitelist,
+          rollback: trialRun
         })
         setInstr(outcome.instrument)
         setRun(outcome, { source: execSql })
@@ -1254,10 +1288,29 @@ export default function App(): JSX.Element {
                   ? 'results'
                   : 'messages'
         )
-        saveHistory(outcome)
+        const saved = saveHistory(outcome)
+        if (agentRunRef.current) {
+          settleAgentRun({
+            historyId: await saved,
+            stepCount: outcome.steps.length,
+            resultsets: outcome.resultsets.length,
+            errors: outcome.errors.map(
+              (e) => `Msg ${e.number}${e.line !== null ? `, ligne ${e.line}` : ''} : ${e.message}`
+            ),
+            rollback: outcome.rollback ?? null
+          })
+        }
         return
       }
 
+      if (trialRun) {
+        // Sans cette garde, les écritures d'une session à points d'arrêt
+        // resteraient en base alors que l'onglet promet de tout annuler.
+        setError(
+          "L'exécution d'essai ne fonctionne pas encore avec les points d'arrêt : retirez-les, ou décochez « Exécution d'essai » (Paramètres)."
+        )
+        return
+      }
       const control = await window.gtrace.controlStatus(activeRef)
       if (!control.databaseExists || !control.tableExists) {
         const accepted = window.confirm(
@@ -1303,6 +1356,7 @@ export default function App(): JSX.Element {
       // L'échec s'affiche dans Messages, là où SSMS le montre.
       setRun(null)
       setExecError(e instanceof Error ? e.message : String(e))
+      settleAgentRun(agentFailure(e instanceof Error ? e.message : String(e)))
       setRunFinishedAt(new Date())
       setTab('messages')
     } finally {
@@ -1318,8 +1372,10 @@ export default function App(): JSX.Element {
     parsedSnapshotTargets,
     readOnly,
     parsedRoWhitelist,
+    trialRun,
     confirmProduction,
     saveHistory,
+    settleAgentRun,
     setRun
   ])
 
@@ -1353,6 +1409,47 @@ export default function App(): JSX.Element {
     setPendingRun(null)
     void execute()
   }, [pendingRun, activeId, activeRef, busy, locked, execute])
+
+  // ─── Pilotage par un assistant IA (serveur MCP → AgentBridge → ici) ─────────
+  const agentCtxRef = useRef<AgentContext | null>(null)
+  agentCtxRef.current = {
+    locked,
+    resetDerived,
+    bumpHistory: () => setHistoryVersion((v) => v + 1),
+    showHistory: async (historyId) => onLoadHistory(await window.gtrace.historyLoad(historyId)),
+    runTab: (tabId) =>
+      new Promise<AgentRunOutcome>((resolve) => {
+        if (agentRunRef.current) {
+          resolve({ tabId, ...agentFailure('Une autre exécution demandée par l’IA est déjà en cours.') })
+          return
+        }
+        const st = useEditorStore.getState()
+        if (st.activeId !== tabId) {
+          st.setActive(tabId)
+          resetDerived()
+        }
+        agentRunRef.current = { tabId, resolve }
+        setResultsHidden(false)
+        setPendingRun(tabId)
+      })
+  }
+  useEffect(
+    () =>
+      window.gtrace.onAgentCommand((command) => {
+        const ctx = agentCtxRef.current
+        if (!ctx) return
+        void handleAgentCommand(command, ctx)
+          .then((result) => window.gtrace.agentReply({ id: command.id, ok: true, result }))
+          .catch((e) =>
+            window.gtrace.agentReply({
+              id: command.id,
+              ok: false,
+              error: e instanceof Error ? e.message : String(e)
+            })
+          )
+      }),
+    []
+  )
 
   // F5 / Ctrl+Entrée : exécuter (raccourcis SSMS). Ignoré si une session tourne.
   useEffect(() => {
@@ -1410,7 +1507,12 @@ export default function App(): JSX.Element {
       if (locked) return
       useEditorStore.getState().openVirtual(entry.title, entry.sql)
       setInstr(entry.run.instrument)
-      setRun(entry.run, { source: entry.sql, bookmarks: entry.bookmarks ?? {}, historyId: entry.id })
+      setRun(entry.run, {
+        source: entry.sql,
+        bookmarks: entry.bookmarks ?? {},
+        historyId: entry.id,
+        view: entry.view
+      })
       setXeResult(null)
       setError(null)
       setTab('variables')
@@ -2226,6 +2328,8 @@ export default function App(): JSX.Element {
                   onSnapshotTargetsChange={setSnapshotTargets}
                   readOnly={readOnly}
                   onReadOnlyChange={setReadOnly}
+                  trialRun={trialRun}
+                  onTrialRunChange={setTrialRun}
                   roWhitelist={roWhitelist}
                   onRoWhitelistChange={setRoWhitelist}
                   onExport={onExport}

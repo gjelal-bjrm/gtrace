@@ -4,6 +4,7 @@ import type { OpenConnection } from '../../stores/connectionsStore'
 import { useEscapeClose } from '../../lib/useEscapeClose'
 import { Bot } from 'lucide-react'
 import ModalHeader from '../ui/ModalHeader'
+import { copyText } from '../../lib/clipboard'
 
 interface Props {
   /** Connexion active (celle de l'onglet courant), ou null si non connecté. */
@@ -71,6 +72,12 @@ export default function AiActivityPanel({ activeConnection, onClose }: Props): J
   const [masks, setMasks] = useState<Set<string>>(() => new Set(DEFAULT_MASKS))
   const [allowRuns, setAllowRuns] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Commande qui branche Claude Code sur ce GTrace */
+  const [command, setCommand] = useState('')
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    void window.gtrace.mcpCommand().then(setCommand)
+  }, [])
 
   const refresh = useCallback(async () => {
     setGranted(await window.gtrace.mcpList())
@@ -131,10 +138,32 @@ export default function AiActivityPanel({ activeConnection, onClose }: Props): J
 
           <p className="hint ai-intro">
             Par défaut, un assistant IA (Claude Code, etc.) n&apos;a <strong>aucun accès</strong> à
-            vos bases. Vous pouvez lui ouvrir une connexion précise, en lecture seule : il pourra
-            alors lire le schéma et lancer des <span className="vars">SELECT</span> pour vous aider
-            à diagnostiquer. Toute écriture est refusée, et chaque appel est journalisé plus bas.
+            vos bases. Vous pouvez lui ouvrir une connexion précise : il pourra lire le schéma et
+            vos procédures, et, si vous l&apos;y autorisez, les exécuter dans cette fenêtre pour
+            vous montrer le Déroulé. Il ne remplace jamais une procédure sur le serveur, et chaque
+            appel est journalisé plus bas.
           </p>
+          <div className="ai-section-title">Brancher Claude Code (une seule fois)</div>
+          <p className="hint">
+            Collez cette commande dans un terminal, puis redémarrez Claude Code. GTrace doit être
+            ouvert pour que Claude puisse ouvrir et exécuter des onglets.
+          </p>
+          <div className="ai-command">
+            <code>{command}</code>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!command}
+              onClick={() =>
+                void copyText(command).then(() => {
+                  setCopied(true)
+                  window.setTimeout(() => setCopied(false), 2000)
+                })
+              }
+            >
+              {copied ? 'Copié' : 'Copier'}
+            </button>
+          </div>
 
           <div className="ai-grant-box">
             <div className="ai-grant-head">
@@ -161,11 +190,12 @@ export default function AiActivityPanel({ activeConnection, onClose }: Props): J
                 onChange={(e) => setAllowRuns(e.target.checked)}
               />
               <span>
-                <strong>Lancer des sessions de débogage</strong> sur cette connexion
+                <strong>Exécuter</strong> des procédures et des scripts sur cette connexion
                 <span className="ai-note">
                   {' '}
-                  — l&apos;IA peut exécuter une procédure et lire la trace, sans vous demander à
-                  chaque fois. Nécessaire pour qu&apos;elle teste à votre place.
+                  — dans un onglet GTrace, sous vos yeux, sans vous demander à chaque fois. Ce
+                  sont des exécutions d&apos;essai : tout ce qu&apos;elles écrivent est annulé à la
+                  fin, sauf si vous demandez à l&apos;IA de garder les modifications.
                 </span>
               </span>
             </label>
@@ -218,7 +248,7 @@ export default function AiActivityPanel({ activeConnection, onClose }: Props): J
                   <th>Connexion</th>
                   <th>Serveur / base</th>
                   <th>Colonnes masquées</th>
-                  <th>Débogage autonome</th>
+                  <th>Exécution par l’IA</th>
                   <th></th>
                 </tr>
               </thead>

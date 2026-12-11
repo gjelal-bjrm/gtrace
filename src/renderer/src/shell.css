@@ -1785,6 +1785,46 @@ button.tree-twisty:hover:not(:disabled) {
   filter: brightness(1.08);
 }
 
+/* Note d'un Déroulé préparé (par exemple par Claude) */
+.dr-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 12px 2px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 6px;
+  background: var(--accent-dim);
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.dr-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.dr-note-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-line;
+}
+
+.dr-note button {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.dr-note button:hover {
+  color: var(--text);
+}
+
 /* Journal affiché */
 .dr-btn[aria-pressed='true'] {
   border-color: var(--accent);

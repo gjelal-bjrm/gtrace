@@ -28,6 +28,8 @@ export interface EditorTab {
   readOnly: boolean
   /** Liste blanche du mode lecture seule (tables/procs autorisées en écriture) */
   roWhitelist: string
+  /** Exécution d'essai : toutes les écritures sont annulées à la fin (ROLLBACK) */
+  trialRun: boolean
   /** Épinglé : reste à gauche et n'est pas fermé par « Fermer tous les documents » */
   pinned: boolean
 }
@@ -53,6 +55,7 @@ function makeTab(over: Partial<EditorTab> = {}): EditorTab {
     snapshotTargets: over.snapshotTargets ?? '',
     readOnly: over.readOnly ?? false,
     roWhitelist: over.roWhitelist ?? '',
+    trialRun: over.trialRun ?? false,
     pinned: over.pinned ?? false
   }
 }

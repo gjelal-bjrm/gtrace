@@ -224,6 +224,11 @@ export interface DebugRequest {
   readOnly?: boolean
   /** Tables/procs autorisées en écriture malgré le mode lecture seule */
   readOnlyWhitelist?: string[]
+  /**
+   * Exécution d'essai : tout tourne dans une transaction annulée à la fin
+   * (ROLLBACK). La trace et les snapshots restent ; la base revient à son état.
+   */
+  rollback?: boolean
 }
 
 export interface ValidateViolation {
@@ -342,6 +347,12 @@ export interface DebugRunResult {
   errors: StepError[]
   /** Snapshots de tables capturés aux points d'écriture (Phase 4) */
   snapshots: TableSnapshot[]
+  /**
+   * Exécution d'essai : 'complete' = toutes les écritures annulées ; 'partial'
+   * = le script a lui-même fermé la transaction en cours de route, ce qu'il a
+   * écrit ensuite n'a pas pu être annulé. Absent = exécution normale.
+   */
+  rollback?: 'complete' | 'partial'
 }
 
 // ─── Historique des sessions (Phase 4) ───────────────────────────────────────
@@ -364,6 +375,25 @@ export interface HistoryEntry extends HistoryEntrySummary {
   run: DebugRunResult
   /** Signets du Déroulé : numéro d'étape → nom donné par l'utilisateur */
   bookmarks?: Record<number, string>
+  /** Déroulé préparé (par exemple par Claude via MCP), rétabli à la réouverture */
+  view?: RunView
+}
+
+/**
+ * Réglages d'un Déroulé préparé : ce qu'on montre en ouvrant l'exécution.
+ * Les numéros d'étape commencent à 0.
+ */
+export interface RunView {
+  /** 'all', une famille (calc, read, write, call, ctrl, error), 'slow' ou 'marks' */
+  filter?: string
+  /** Variable suivie, ex. « @Total » */
+  followVar?: string | null
+  /** Point A de « Comparer deux moments » (B = étape affichée) */
+  compareFrom?: number | null
+  /** Étape affichée à l'ouverture */
+  step?: number
+  /** Explication affichée en tête du Déroulé (ce qu'il faut y regarder) */
+  note?: string | null
 }
 
 export interface HistorySaveInput {
@@ -411,6 +441,8 @@ export interface PersistedTab {
   snapshotTargets: string
   readOnly: boolean
   roWhitelist: string
+  /** Exécution d'essai (ROLLBACK à la fin) */
+  trialRun?: boolean
   /** Onglet épinglé (à gauche, épargné par « Fermer tous les documents ») */
   pinned?: boolean
 }

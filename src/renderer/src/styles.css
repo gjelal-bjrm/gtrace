@@ -1308,6 +1308,27 @@ th {
   color: var(--text);
 }
 
+/* Commande « claude mcp add … » à copier */
+.ai-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+}
+
+.ai-command code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .ai-check {
   display: flex;
   align-items: flex-start;

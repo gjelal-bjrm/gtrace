@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { DebugRunResult, InstrumentResult, TraceStep } from '@shared/types'
+import type { DebugRunResult, InstrumentResult, RunView, TraceStep } from '@shared/types'
 
 /** Signets : numéro d'étape → nom donné par l'utilisateur. */
 export type Bookmarks = Record<number, string>
@@ -10,6 +10,8 @@ interface RunContext {
   bookmarks?: Bookmarks
   /** Entrée d'historique où cette exécution est enregistrée */
   historyId?: string | null
+  /** Déroulé préparé à rétablir */
+  view?: RunView
 }
 
 interface ReplayState {
@@ -22,6 +24,17 @@ interface ReplayState {
   historyId: string | null
   /** « Comparer deux moments » : étape épinglée (point A), comparée à l'étape courante */
   compareFrom: number | null
+  /** Filtre du Déroulé : 'all', une famille, 'slow' ou 'marks' */
+  filter: string
+  /** Variable suivie dans le Déroulé */
+  followVar: string | null
+  /** Explication d'un Déroulé préparé (null = aucune) */
+  note: string | null
+  setFilter: (filter: string) => void
+  setFollowVar: (name: string | null) => void
+  setNote: (note: string | null) => void
+  /** Applique un Déroulé préparé (les champs absents restent inchangés). */
+  applyView: (view: RunView) => void
   setRun: (run: DebugRunResult | null, context?: RunContext) => void
   beginLive: (sessionId: string, instrument: InstrumentResult, source?: string) => void
   appendStep: (step: TraceStep) => void
@@ -50,21 +63,48 @@ export const useReplayStore = create<ReplayState>((set, get) => ({
   bookmarks: {},
   historyId: null,
   compareFrom: null,
-  setRun: (run, context) =>
+  filter: 'all',
+  followVar: null,
+  note: null,
+  setRun: (run, context) => {
     set({
       run,
       currentStep: 0,
       live: false,
       compareFrom: null,
+      filter: 'all',
+      followVar: null,
+      note: null,
       source: context?.source ?? '',
       bookmarks: context?.bookmarks ?? {},
       historyId: context?.historyId ?? null
-    }),
+    })
+    if (context?.view) get().applyView(context.view)
+  },
+  setFilter: (filter) => set({ filter }),
+  setFollowVar: (followVar) => set({ followVar }),
+  setNote: (note) => set({ note }),
+  applyView: (view) => {
+    const n = get().run?.steps.length ?? 0
+    const inRange = (i: number | null | undefined): boolean =>
+      typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < n
+    set((s) => ({
+      filter: view.filter ?? s.filter,
+      followVar: view.followVar !== undefined ? view.followVar : s.followVar,
+      compareFrom:
+        view.compareFrom === null ? null : inRange(view.compareFrom) ? view.compareFrom! : s.compareFrom,
+      currentStep: inRange(view.step) ? view.step! : s.currentStep,
+      note: view.note !== undefined ? view.note : s.note
+    }))
+  },
   beginLive: (sessionId, instrument, source) =>
     set({
       live: true,
       currentStep: 0,
       compareFrom: null,
+      filter: 'all',
+      followVar: null,
+      note: null,
       source: source ?? '',
       bookmarks: {},
       historyId: null,

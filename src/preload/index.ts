@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { GTraceApi } from '@shared/ipc'
+import type { AgentCommand } from '@shared/agent'
 import type { DebugSessionEvent, UpdateStatus, XEventsEvent } from '@shared/types'
 
 const api: GTraceApi = {
@@ -36,6 +37,7 @@ const api: GTraceApi = {
   mcpGrant: (input) => ipcRenderer.invoke('mcp:grant', input),
   mcpRevoke: (connectionId) => ipcRenderer.invoke('mcp:revoke', connectionId),
   mcpAudit: () => ipcRenderer.invoke('mcp:audit'),
+  mcpCommand: () => ipcRenderer.invoke('mcp:command'),
   openFiles: () => ipcRenderer.invoke('file:open'),
   saveFile: (filePath, content, suggestedName) =>
     ipcRenderer.invoke('file:save', filePath, content, suggestedName),
@@ -71,7 +73,13 @@ const api: GTraceApi = {
     const listener = (_event: IpcRendererEvent, idOrName: string): void => cb(idOrName)
     ipcRenderer.on('connection:open', listener)
     return () => ipcRenderer.removeListener('connection:open', listener)
-  }
+  },
+  onAgentCommand: (cb) => {
+    const listener = (_event: IpcRendererEvent, command: AgentCommand): void => cb(command)
+    ipcRenderer.on('agent:command', listener)
+    return () => ipcRenderer.removeListener('agent:command', listener)
+  },
+  agentReply: (reply) => ipcRenderer.send('agent:reply', reply)
 }
 
 contextBridge.exposeInMainWorld('gtrace', api)
